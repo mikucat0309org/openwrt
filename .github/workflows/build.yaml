@@ -1,0 +1,51 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - n30pro/v**
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: 'blacksmith-16vcpu-ubuntu-2604;scheduling=flex'
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Update package list
+        run: sudo apt update
+
+      - name: Install packages
+        run: >
+          sudo apt install -y
+          build-essential clang llvm gawk gcc-multilib g++-multilib git libncurses-dev swig unzip bzip2
+          rsync file
+
+      - name: Setup VERSION
+        run: |
+          REF="${{ github.ref_name }}"
+          VERSION="${REF##*/v}"
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+
+      - name: Setup prebuilt toolchain
+        run: |
+          URL="https://downloads.openwrt.org/releases/${{ env.VERSION }}/targets/mediatek/filogic"
+          curl -fsSLO "$URL/sha256sums"
+          FILE=$(grep -o 'openwrt-toolchain-.*\.tar\.zst' sha256sums)
+          curl -fsSLO "$URL/$FILE"
+          grep "$FILE" sha256sums | sha256sum -c -
+          tar --zstd -xf "$FILE"
+          rm -f "$FILE"
+          mv openwrt-toolchain-*/toolchain-* prebuilt-toolchain
+          ./scripts/ext-toolchain.sh --toolchain prebuilt-toolchain --overwrite-config --config mediatek/filogic
+
+      - name: Download
+        run: make download -j$(nproc)
+
+      - name: Build
+        run: make world -j$(nproc)
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: openwrt-n30pro-${{ env.VERSION }}.zip
+          path: bin/targets/mediatek/filogic/
